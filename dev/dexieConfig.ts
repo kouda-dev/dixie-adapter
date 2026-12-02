@@ -6,6 +6,7 @@ import type { DexieAdapterConfig } from 'dexie-adapter'
  * truth, no duplication needed on the client side.
  */
 export const dexieOptions: DexieAdapterConfig = {
+  adminOffline: true,
   collections: {
     media: {
       // The collection itself is upload-enabled; this caches each record's own file

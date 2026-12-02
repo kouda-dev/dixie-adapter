@@ -123,5 +123,12 @@ export const dexieAdapter =
         'dexie-adapter/client#ConnectionStatusWidget',
       ]
 
+      // Opt-in: makes the admin panel's own create/update/delete/find requests for
+      // synced collections fall back to the local Dexie cache on a network failure,
+      // instead of erroring and stalling the UI. See client/adminOfflineSync.ts.
+      if (pluginOptions.adminOffline) {
+        config.admin.components.header.push('dexie-adapter/rsc#AdminOfflineSync')
+      }
+
       return config
     }

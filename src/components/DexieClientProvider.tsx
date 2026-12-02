@@ -1,13 +1,12 @@
 'use client'
 
-import type { Field } from 'payload'
-
 import { useLiveQuery } from 'dexie-react-hooks'
 import { createContext, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { DexieDatabase, SyncedRecord } from '../client/db.js'
 import type { CachedUser } from '../client/meta.js'
-import type { SyncEngine } from '../client/syncEngine.js';
+import type { SyncEngine } from '../client/syncEngine.js'
+import type { WhereClause } from '../client/where.js'
 import type { DexieAdapterConfig, OwnershipConfig } from '../types.js'
 
 import { localCreate, localDelete, localFind, localFindByID, localUpdate } from '../client/api.js'
@@ -33,9 +32,11 @@ export type DexieContextValue = {
   engine: SyncEngine
   localCreate: (collection: string, data: Record<string, unknown>) => Promise<SyncedRecord>
   localDelete: (collection: string, id: string) => Promise<void>
-  localFind: (collection: string) => Promise<SyncedRecord[]>
+  localFind: (collection: string, where?: WhereClause) => Promise<SyncedRecord[]>
   localFindByID: (collection: string, id: string) => Promise<SyncedRecord | undefined>
   localUpdate: (collection: string, id: string, data: Record<string, unknown>) => Promise<SyncedRecord>
+  /** The same config passed to the `dexieAdapter` plugin — e.g. to check which collections are enabled. */
+  pluginOptions: DexieAdapterConfig
   /** True once the initial current-user resolution (network-or-cache) has completed. */
   ready: boolean
   user?: CachedUser
@@ -48,10 +49,10 @@ export type DexieClientProviderProps = {
   /** Override fetch (e.g. for testing); defaults to the global fetch. */
   fetchImpl?: typeof fetch
   /**
-   * The actual Payload field arrays, collection/global slug -> fields, so the local
-   * Dexie schema's indexes mirror whatever `index: true` the real collections declare.
+   * Collection/global slug -> names of fields with `index: true` on the real Payload
+   * collection, so the local Dexie schema's indexes mirror the real one.
    */
-  fieldsBySlug?: Record<string, Field[]>
+  indexedFieldsBySlug?: Record<string, string[]>
   /** Endpoint used to resolve the current user. Defaults to '/api/users/me'. */
   meEndpoint?: string
   /** The same config object passed to the `dexieAdapter` plugin on the server. */
@@ -67,7 +68,7 @@ export type DexieClientProviderProps = {
 export const DexieClientProvider = ({
   children,
   fetchImpl,
-  fieldsBySlug,
+  indexedFieldsBySlug,
   meEndpoint,
   pluginOptions,
 }: DexieClientProviderProps) => {
@@ -76,7 +77,7 @@ export const DexieClientProvider = ({
   const [user, setUser] = useState<CachedUser | undefined>(undefined)
   const [ready, setReady] = useState(false)
 
-  dbRef.current ??= createDexieDatabase(pluginOptions, fieldsBySlug ?? {})
+  dbRef.current ??= createDexieDatabase(pluginOptions, indexedFieldsBySlug ?? {})
   engineRef.current ??= createSyncEngine({ db: dbRef.current, fetchImpl, pluginOptions })
 
   useEffect(() => {
@@ -105,10 +106,11 @@ export const DexieClientProvider = ({
       localCreate: (collection, data) =>
         localCreate(ctx, collection, data, { ownership: getOwnershipConfig(pluginOptions, collection) }),
       localDelete: (collection, id) => localDelete(ctx, collection, id),
-      localFind: (collection) =>
-        localFind(ctx, collection, { ownership: getOwnershipConfig(pluginOptions, collection) }),
+      localFind: (collection, where) =>
+        localFind(ctx, collection, { ownership: getOwnershipConfig(pluginOptions, collection), where }),
       localFindByID: (collection, id) => localFindByID(ctx, collection, id),
       localUpdate: (collection, id, data) => localUpdate(ctx, collection, id, data),
+      pluginOptions,
       ready,
       user,
     }

@@ -1,9 +1,6 @@
-import type { Field } from 'payload'
-
 import type { DexieAdapterConfig } from '../types.js'
 
 import { getEntityConfig, getOwnershipFieldName } from '../config.js'
-import { getIndexedFieldNames } from '../fields.js'
 
 export type DexieStoreSchema = Record<string, string>
 
@@ -13,13 +10,14 @@ const baseIndexes =
 /**
  * Builds the Dexie `.stores()` schema for every enabled collection/global, plus the
  * shared `outbox`, `_meta` (sync cursors + cached auth), and `media_cache` (offline
- * blob cache) tables used by the sync engine. `fieldsBySlug` — the actual Payload
- * field arrays for each collection — lets indexes mirror whatever `index: true` the
- * real collection declares, rather than duplicating a hand-maintained list.
+ * blob cache) tables used by the sync engine. `indexedFieldsBySlug` — field names with
+ * `index: true` on the real Payload collection, not the fields themselves (those can
+ * carry functions, e.g. `label`, that aren't serializable across the server/client
+ * boundary `DexieProvider` sits on) — lets local indexes mirror the real schema.
  */
 export const buildDexieSchema = (
   pluginOptions: DexieAdapterConfig,
-  fieldsBySlug: Record<string, Field[]> = {},
+  indexedFieldsBySlug: Record<string, string[]> = {},
 ): DexieStoreSchema => {
   const schema: DexieStoreSchema = {
     _meta: 'key',
@@ -33,8 +31,7 @@ export const buildDexieSchema = (
       continue
     }
     const ownerField = getOwnershipFieldName(entityConfig)
-    const collectionFields = fieldsBySlug[slug]
-    const indexedFields = collectionFields ? getIndexedFieldNames(collectionFields) : []
+    const indexedFields = indexedFieldsBySlug[slug] ?? []
 
     const indexes = [baseIndexes, ownerField, ...indexedFields].filter(Boolean)
     schema[slug] = [...new Set(indexes.join(', ').split(', '))].join(', ')
@@ -42,8 +39,7 @@ export const buildDexieSchema = (
 
   for (const slug of Object.keys(pluginOptions.globals ?? {})) {
     // Globals are single-document; keyed by their slug as the id.
-    const collectionFields = fieldsBySlug[slug]
-    const indexedFields = collectionFields ? getIndexedFieldNames(collectionFields) : []
+    const indexedFields = indexedFieldsBySlug[slug] ?? []
     const indexes = [baseIndexes, ...indexedFields].filter(Boolean)
     schema[`global_${slug}`] = [...new Set(indexes.join(', ').split(', '))].join(', ')
   }

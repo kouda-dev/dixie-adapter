@@ -118,6 +118,19 @@ export type SyncTransportConfig = {
 }
 
 export type DexieAdapterConfig = {
+  /**
+   * Makes the Payload admin panel itself offline-resilient for synced collections:
+   * a floating widget installs a global fetch interceptor so that when the admin
+   * panel's own create/update/delete/find requests fail at the network level, the
+   * equivalent operation runs against the local Dexie cache instead (queued for the
+   * sync endpoint later) and a response mimicking Payload's REST contract is returned,
+   * rather than the request erroring and the admin UI stalling.
+   *
+   * Off by default — this is a bigger, more approximate behavior change than anything
+   * else the plugin does: it depends on matching Payload's REST response shape, and
+   * only covers the request patterns the admin SPA is actually observed to make.
+   */
+  adminOffline?: boolean
   /** Collections to make available offline-first through the local Dexie cache. */
   collections?: Partial<Record<CollectionSlug, boolean | SyncEntityConfig>>
   /** Name of the local Dexie database. Defaults to 'dexie'. */

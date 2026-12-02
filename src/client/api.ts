@@ -2,6 +2,7 @@ import type { OwnershipConfig } from '../types.js'
 import type { DexieDatabase, SyncedRecord } from './db.js'
 
 import { createRecordId } from '../id.js'
+import { extractIdsFromWhere, matchesWhere, type WhereClause } from './where.js'
 
 export type LocalApiContext = {
   db: DexieDatabase
@@ -40,10 +41,24 @@ const touch = async (coll: DexieDatabase[keyof DexieDatabase], doc: SyncedRecord
 export const localFind = async (
   ctx: LocalApiContext,
   collection: string,
-  options: { ownership?: OwnershipConfig } = {},
+  options: { ownership?: OwnershipConfig; where?: WhereClause } = {},
 ): Promise<SyncedRecord[]> => {
   const coll = table(ctx, collection)
-  let docs = await coll.toArray()
+
+  // The common case — "these specific ids" — gets Dexie's actual indexed primary-key
+  // lookup (bulkGet) instead of a full-table scan; anything else still goes through
+  // Dexie's own predicate-filtering Collection API rather than an in-memory Array#filter.
+  const ids = extractIdsFromWhere(options.where)
+  let docs: SyncedRecord[]
+  if (ids) {
+    docs = (await coll.bulkGet(ids)).filter((doc): doc is SyncedRecord => Boolean(doc))
+  } else {
+    docs = await coll
+      .toCollection()
+      .filter((doc) => matchesWhere(doc, options.where))
+      .toArray()
+  }
+
   docs = docs.filter((doc) => !doc.deletedAt)
 
   if (options.ownership && ctx.userId) {

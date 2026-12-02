@@ -1,5 +1,3 @@
-import type { Field } from 'payload'
-
 import { Dexie, type EntityTable } from 'dexie'
 
 import type { DexieAdapterConfig, SyncMetaFields } from '../types.js'
@@ -41,18 +39,18 @@ export type DexieDatabase = {
 /**
  * Creates the app's Dexie database from the same plugin options passed to the Payload
  * config, so the local schema always mirrors the server's enabled entities. Pass
- * `fieldsBySlug` (the actual Payload field arrays, collection/global slug -> fields) so
- * locally indexed fields mirror whatever `index: true` the real collection declares.
+ * `indexedFieldsBySlug` (collection/global slug -> names of fields with `index: true`
+ * on the real Payload collection) so locally indexed fields mirror the real schema.
  * `dbName` defaults to `pluginOptions.dbName` (falling back to 'dexie'); bump
  * `pluginOptions.version` when your config's shape changes.
  */
 export const createDexieDatabase = (
   pluginOptions: DexieAdapterConfig,
-  fieldsBySlug: Record<string, Field[]> = {},
+  indexedFieldsBySlug: Record<string, string[]> = {},
   dbName?: string,
 ): DexieDatabase => {
   const db = new Dexie(dbName ?? pluginOptions.dbName ?? 'dexie') as DexieDatabase
-  const schema = buildDexieSchema(pluginOptions, fieldsBySlug)
+  const schema = buildDexieSchema(pluginOptions, indexedFieldsBySlug)
   db.version(pluginOptions.version ?? 1).stores(schema)
   return db
 }

@@ -1,3 +1,4 @@
+export { AdminOfflineSync } from '../components/AdminOfflineSync.js'
 export { DexieProvider } from '../components/DexieProvider.js'
 export type { DexieProviderProps } from '../components/DexieProvider.js'
 export { resolveConflict } from '../server/conflictResolution.js'
