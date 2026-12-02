@@ -1,1 +1,32 @@
-export { BeforeDashboardClient } from '../components/BeforeDashboardClient.js'
+export { localCreate, localDelete, localFind, localFindByID, localUpdate } from '../client/api.js'
+export type { LocalApiContext } from '../client/api.js'
+export { resolveCurrentUser } from '../client/auth.js'
+export {
+  getConnectionStatus,
+  installFetchConnectionMonitor,
+  reportNetworkFailure,
+  reportNetworkSuccess,
+  subscribeConnectionStatus,
+} from '../client/connectionStatus.js'
+export { createDexieDatabase } from '../client/db.js'
+export type { DexieDatabase, MediaCacheEntry, MetaEntry, OutboxEntry, SyncedRecord } from '../client/db.js'
+export { runGc } from '../client/gc.js'
+export { cacheRecordMedia, getCachedMediaBlob, getCachedSelfMediaBlob } from '../client/media.js'
+export {
+  cacheCurrentUser,
+  clearCachedCurrentUser,
+  getCachedCurrentUser,
+  getPullCursor,
+  setPullCursor,
+} from '../client/meta.js'
+export type { CachedUser } from '../client/meta.js'
+export { buildDexieSchema } from '../client/schema.js'
+export type { DexieStoreSchema } from '../client/schema.js'
+export { createSyncEngine, SyncEngine } from '../client/syncEngine.js'
+export type { SyncEngineOptions } from '../client/syncEngine.js'
+export { TabCoordinator } from '../client/tabCoordinator.js'
+export { ConnectionStatusWidget } from '../components/ConnectionStatusWidget.js'
+export { DexieClientProvider, useDexie, useDexieLiveQuery } from '../components/DexieClientProvider.js'
+export type { DexieClientProviderProps, DexieContextValue } from '../components/DexieClientProvider.js'
+export { getIndexedFieldNames } from '../fields.js'
+export { createRecordId } from '../id.js'

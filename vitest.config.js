@@ -18,7 +18,9 @@ export default defineConfig(() => {
     ],
     test: {
       environment: 'node',
+      exclude: ['**/node_modules/**', '**/e2e.spec.ts', '.direnv/**'],
       hookTimeout: 30_000,
+      include: ['dev/int.spec.ts'],
       testTimeout: 30_000,
     },
   }

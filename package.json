@@ -1,5 +1,5 @@
 {
-  "name": "dixie-adapter",
+  "name": "dexie-adapter",
   "version": "1.0.0",
   "description": "A blank template to get started with Payload 3.0",
   "license": "MIT",
@@ -115,5 +115,9 @@
     ]
   },
   "registry": "https://registry.npmjs.org/",
-  "dependencies": {}
+  "dependencies": {
+    "@paralleldrive/cuid2": "^3.3.0",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0"
+  }
 }

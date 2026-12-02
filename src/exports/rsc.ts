@@ -1,1 +1,5 @@
-export { BeforeDashboardServer } from '../components/BeforeDashboardServer.js'
+export { DexieProvider } from '../components/DexieProvider.js'
+export type { DexieProviderProps } from '../components/DexieProvider.js'
+export { resolveConflict } from '../server/conflictResolution.js'
+export type { ConflictResolutionResult } from '../server/conflictResolution.js'
+export { createPullHandler, createPushHandler } from '../server/syncEndpoints.js'

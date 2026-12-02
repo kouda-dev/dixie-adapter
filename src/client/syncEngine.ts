@@ -1,0 +1,250 @@
+import { createId } from '@paralleldrive/cuid2'
+
+import type { DexieAdapterConfig, SyncBatchItem, SyncPushRequest, SyncPushResponse } from '../types.js'
+import type { DexieDatabase, OutboxEntry, SyncedRecord } from './db.js'
+
+import { reportNetworkFailure, reportNetworkSuccess } from './connectionStatus.js'
+import { runGc } from './gc.js'
+import { cacheRecordMedia } from './media.js'
+import { getPullCursor, setPullCursor } from './meta.js'
+import { TabCoordinator } from './tabCoordinator.js'
+
+export type SyncEngineOptions = {
+  db: DexieDatabase
+  fetchImpl?: typeof fetch
+  pluginOptions: DexieAdapterConfig
+  pullEndpoint?: string
+  pushEndpoint?: string
+}
+
+const DEFAULT_PUSH_ENDPOINT = '/api/dexie-sync/push'
+const DEFAULT_PULL_ENDPOINT = '/api/dexie-sync/pull'
+
+export class SyncEngine {
+  private readonly coordinator = new TabCoordinator()
+  private fetchImpl: typeof fetch
+  private gcHandle?: ReturnType<typeof setInterval>
+  private options: SyncEngineOptions
+  private pollHandle?: ReturnType<typeof setInterval>
+  private unsubscribeWebsocket?: () => void
+
+  constructor(options: SyncEngineOptions) {
+    this.options = options
+    this.fetchImpl = options.fetchImpl ?? fetch.bind(globalThis)
+  }
+
+  private async applyResponse(pending: OutboxEntry[], response: SyncPushResponse): Promise<void> {
+    const timestamp = new Date().toISOString()
+
+    for (const result of response.results) {
+      const entry = pending.find((p) => p.id === result.id)
+      if (!entry) {
+        continue
+      }
+      const table = this.options.db[entry.collection]
+      if (!table) {
+        continue
+      }
+
+      if (result.status === 'synced') {
+        const doc = await table.get(result.id)
+        if (doc) {
+          await table.put({
+            ...doc,
+            base_sync_version: result.sync_version,
+            last_synced_at: timestamp,
+            sync_error: null,
+            sync_status: 'synced',
+            sync_version: result.sync_version,
+            synced: true,
+          })
+        }
+      } else if (result.status === 'conflict') {
+        const doc = await table.get(result.id)
+        if (doc) {
+          await table.put({
+            ...doc,
+            ...(result.resolvedData ?? {}),
+            sync_status: 'conflict',
+            synced: false,
+          })
+        }
+      } else {
+        const doc = await table.get(result.id)
+        if (doc) {
+          await table.put({ ...doc, sync_error: result.error, sync_status: 'error', synced: false })
+        }
+      }
+
+      if (entry.seq !== undefined) {
+        await this.options.db.outbox.delete(entry.seq)
+      }
+    }
+  }
+
+  /** True when this tab is the elected leader; non-leaders skip background sync ticks. */
+  isLeader(): boolean {
+    return this.coordinator.isLeader()
+  }
+
+  async pull(collection: string, ids?: string[]): Promise<void> {
+    const endpoint = this.options.pullEndpoint ?? DEFAULT_PULL_ENDPOINT
+    const table = this.options.db[collection]
+    if (!table) {
+      return
+    }
+
+    const since = ids ? undefined : await getPullCursor(this.options.db, collection)
+
+    const url = new URL(
+      endpoint,
+      typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
+    )
+    url.searchParams.set('collection', collection)
+    if (since) {
+      url.searchParams.set('since', since)
+    }
+
+    let res: Response
+    try {
+      res = await this.fetchImpl(url.toString(), { credentials: 'include' })
+      reportNetworkSuccess()
+    } catch {
+      reportNetworkFailure()
+      return
+    }
+    if (!res.ok) {
+      return
+    }
+
+    const { docs } = (await res.json()) as { docs: SyncedRecord[] }
+    const timestamp = new Date().toISOString()
+    let maxUpdatedAt = since
+
+    await this.options.db.transaction('rw', table, async () => {
+      for (const doc of docs) {
+        await table.put({ ...doc, last_synced_at: timestamp, sync_status: 'synced' })
+        const updatedAt = doc.updatedAt as string | undefined
+        if (updatedAt && (!maxUpdatedAt || updatedAt > maxUpdatedAt)) {
+          maxUpdatedAt = updatedAt
+        }
+      }
+    })
+
+    if (maxUpdatedAt && maxUpdatedAt !== since) {
+      await setPullCursor(this.options.db, collection, maxUpdatedAt)
+    }
+
+    await Promise.all(
+      docs.map((doc) => cacheRecordMedia(this.options.db, this.options.pluginOptions, collection, doc, this.fetchImpl)),
+    )
+  }
+
+  /** Runs the configured GC pass (tombstone retention + frequency/size-based eviction) once. */
+  async runGcOnce(): Promise<void> {
+    await runGc(this.options.db, this.options.pluginOptions)
+  }
+
+  /** Schedules runGcOnce() on an interval; only the leader tab actually runs it. */
+  startGc(intervalMs = 10 * 60 * 1000): void {
+    this.gcHandle = setInterval(() => {
+      if (this.coordinator.isLeader()) {
+        void this.runGcOnce()
+      }
+    }, intervalMs)
+  }
+
+  startPolling(): void {
+    const transport = this.options.pluginOptions.sync?.pullTransport
+    if (!transport || transport.type !== 'polling') {
+      return
+    }
+    const intervalMs = transport.intervalMs ?? 30_000
+    this.pollHandle = setInterval(() => {
+      if (!this.coordinator.isLeader()) {
+        return
+      }
+      for (const collection of Object.keys(this.options.pluginOptions.collections ?? {})) {
+        void this.pull(collection)
+      }
+    }, intervalMs)
+  }
+
+  startWebsocket(): void {
+    const transport = this.options.pluginOptions.sync?.pullTransport
+    if (!transport || transport.type !== 'websocket') {
+      return
+    }
+    this.unsubscribeWebsocket = transport.connect(({ collection, ids }) => {
+      if (this.coordinator.isLeader()) {
+        void this.pull(collection, ids)
+      }
+    })
+  }
+
+  stop(): void {
+    if (this.pollHandle) {
+      clearInterval(this.pollHandle)
+    }
+    if (this.gcHandle) {
+      clearInterval(this.gcHandle)
+    }
+    this.unsubscribeWebsocket?.()
+    this.coordinator.destroy()
+  }
+
+  async syncOnce(): Promise<SyncPushResponse | undefined> {
+    const maxBatchSize = this.options.pluginOptions.maxBatchSize ?? 50
+    const pending = await this.options.db.outbox.limit(maxBatchSize).toArray()
+    if (pending.length === 0) {
+      return undefined
+    }
+
+    const items: SyncBatchItem[] = []
+    for (const entry of pending) {
+      const table = this.options.db[entry.collection]
+      const current = table ? await table.get(entry.id) : undefined
+      items.push({
+        id: entry.id,
+        base_sync_version: current?.sync_version ?? current?.base_sync_version,
+        collection: entry.collection,
+        data: entry.data,
+        op: entry.op,
+      })
+    }
+
+    const endpoint = this.options.pushEndpoint ?? DEFAULT_PUSH_ENDPOINT
+    const body: SyncPushRequest = { batchId: createId(), items }
+
+    let res: Response
+    try {
+      res = await this.fetchImpl(endpoint, {
+        body: JSON.stringify(body),
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      })
+      reportNetworkSuccess()
+    } catch {
+      reportNetworkFailure()
+      return undefined
+    }
+
+    if (!res.ok) {
+      return undefined
+    }
+
+    const response = (await res.json()) as SyncPushResponse
+    await this.applyResponse(pending, response)
+
+    if (this.options.pluginOptions.sync?.pullAfterPush) {
+      for (const hint of response.pull) {
+        await this.pull(hint.collection, hint.ids)
+      }
+    }
+
+    return response
+  }
+}
+
+export const createSyncEngine = (options: SyncEngineOptions): SyncEngine => new SyncEngine(options)
