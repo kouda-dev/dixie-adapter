@@ -9,19 +9,25 @@ import {
   reportNetworkSuccess,
   subscribeConnectionStatus,
 } from '../client/connectionStatus.js'
+import { getSyncActivity, subscribeSyncActivity } from '../client/syncActivity.js'
 
 /**
  * Floating badge reflecting whether real network requests are actually succeeding —
  * no polling, no synthetic ping. A global fetch monitor (installed once, idempotent)
  * flips this on the outcome of whatever requests the admin panel (or anything else in
  * the page) genuinely makes; the browser's online/offline events feed into it too.
+ * While a push or pull round-trip is in flight, this shows "Syncing…" instead,
+ * regardless of the underlying online/offline state (a sync can only be in flight
+ * while online, but the label takes priority since it's the more specific state).
  */
 export const ConnectionStatusWidget = () => {
   const [online, setOnline] = useState(() => getConnectionStatus())
+  const [syncing, setSyncing] = useState(() => getSyncActivity())
 
   useEffect(() => {
     installFetchConnectionMonitor()
-    const unsubscribe = subscribeConnectionStatus(setOnline)
+    const unsubscribeConnection = subscribeConnectionStatus(setOnline)
+    const unsubscribeSync = subscribeSyncActivity(setSyncing)
 
     const handleOffline = () => reportNetworkFailure()
     const handleOnline = () => reportNetworkSuccess()
@@ -29,11 +35,15 @@ export const ConnectionStatusWidget = () => {
     window.addEventListener('online', handleOnline)
 
     return () => {
-      unsubscribe()
+      unsubscribeConnection()
+      unsubscribeSync()
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('online', handleOnline)
     }
   }, [])
+
+  const label = syncing ? 'Syncing…' : online ? 'Connected' : 'Offline'
+  const dotColor = syncing ? '#3b82f6' : online ? '#22c55e' : '#ef4444'
 
   return (
     <div
@@ -55,14 +65,18 @@ export const ConnectionStatusWidget = () => {
     >
       <span
         style={{
-          background: online ? '#22c55e' : '#ef4444',
+          animation: syncing ? 'dexie-sync-pulse 1s ease-in-out infinite' : undefined,
+          background: dotColor,
           borderRadius: '50%',
           display: 'inline-block',
           height: 8,
           width: 8,
         }}
       />
-      {online ? 'Connected' : 'Offline'}
+      {label}
+      {syncing && (
+        <style>{`@keyframes dexie-sync-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }`}</style>
+      )}
     </div>
   )
 }

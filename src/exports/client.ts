@@ -24,6 +24,7 @@ export {
 export type { CachedUser } from '../client/meta.js'
 export { buildDexieSchema } from '../client/schema.js'
 export type { DexieStoreSchema } from '../client/schema.js'
+export { beginSyncActivity, endSyncActivity, getSyncActivity, subscribeSyncActivity } from '../client/syncActivity.js'
 export { createSyncEngine, SyncEngine } from '../client/syncEngine.js'
 export type { SyncEngineOptions } from '../client/syncEngine.js'
 export { TabCoordinator } from '../client/tabCoordinator.js'

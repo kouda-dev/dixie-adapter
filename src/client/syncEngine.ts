@@ -7,6 +7,7 @@ import { reportNetworkFailure, reportNetworkSuccess, subscribeConnectionStatus }
 import { runGc } from './gc.js'
 import { cacheRecordMedia } from './media.js'
 import { getPullCursor, setPullCursor } from './meta.js'
+import { beginSyncActivity, endSyncActivity } from './syncActivity.js'
 import { TabCoordinator } from './tabCoordinator.js'
 
 export type SyncEngineOptions = {
@@ -152,50 +153,55 @@ export class SyncEngine {
       return
     }
 
-    const since = ids ? undefined : await getPullCursor(this.options.db, collection)
-
-    const url = new URL(
-      endpoint,
-      typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
-    )
-    url.searchParams.set('collection', collection)
-    if (since) {
-      url.searchParams.set('since', since)
-    }
-
-    let res: Response
+    beginSyncActivity()
     try {
-      res = await this.fetchImpl(url.toString(), { credentials: 'include' })
-      reportNetworkSuccess()
-    } catch {
-      reportNetworkFailure()
-      return
-    }
-    if (!res.ok) {
-      return
-    }
+      const since = ids ? undefined : await getPullCursor(this.options.db, collection)
 
-    const { docs } = (await res.json()) as { docs: SyncedRecord[] }
-    const timestamp = new Date().toISOString()
-    let maxUpdatedAt = since
-
-    await this.options.db.transaction('rw', table, async () => {
-      for (const doc of docs) {
-        await table.put({ ...doc, last_synced_at: timestamp, sync_status: 'synced' })
-        const updatedAt = doc.updatedAt as string | undefined
-        if (updatedAt && (!maxUpdatedAt || updatedAt > maxUpdatedAt)) {
-          maxUpdatedAt = updatedAt
-        }
+      const url = new URL(
+        endpoint,
+        typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
+      )
+      url.searchParams.set('collection', collection)
+      if (since) {
+        url.searchParams.set('since', since)
       }
-    })
 
-    if (maxUpdatedAt && maxUpdatedAt !== since) {
-      await setPullCursor(this.options.db, collection, maxUpdatedAt)
+      let res: Response
+      try {
+        res = await this.fetchImpl(url.toString(), { credentials: 'include' })
+        reportNetworkSuccess()
+      } catch {
+        reportNetworkFailure()
+        return
+      }
+      if (!res.ok) {
+        return
+      }
+
+      const { docs } = (await res.json()) as { docs: SyncedRecord[] }
+      const timestamp = new Date().toISOString()
+      let maxUpdatedAt = since
+
+      await this.options.db.transaction('rw', table, async () => {
+        for (const doc of docs) {
+          await table.put({ ...doc, last_synced_at: timestamp, sync_status: 'synced' })
+          const updatedAt = doc.updatedAt as string | undefined
+          if (updatedAt && (!maxUpdatedAt || updatedAt > maxUpdatedAt)) {
+            maxUpdatedAt = updatedAt
+          }
+        }
+      })
+
+      if (maxUpdatedAt && maxUpdatedAt !== since) {
+        await setPullCursor(this.options.db, collection, maxUpdatedAt)
+      }
+
+      await Promise.all(
+        docs.map((doc) => cacheRecordMedia(this.options.db, this.options.pluginOptions, collection, doc, this.fetchImpl)),
+      )
+    } finally {
+      endSyncActivity()
     }
-
-    await Promise.all(
-      docs.map((doc) => cacheRecordMedia(this.options.db, this.options.pluginOptions, collection, doc, this.fetchImpl)),
-    )
   }
 
   /** Runs the configured GC pass (tombstone retention + frequency/size-based eviction) once. */
@@ -276,34 +282,39 @@ export class SyncEngine {
     const endpoint = this.options.pushEndpoint ?? DEFAULT_PUSH_ENDPOINT
     const body: SyncPushRequest = { batchId: createId(), items }
 
-    let res: Response
+    beginSyncActivity()
     try {
-      res = await this.fetchImpl(endpoint, {
-        body: JSON.stringify(body),
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        method: 'POST',
-      })
-      reportNetworkSuccess()
-    } catch {
-      reportNetworkFailure()
-      return undefined
-    }
-
-    if (!res.ok) {
-      return undefined
-    }
-
-    const response = (await res.json()) as SyncPushResponse
-    await this.applyResponse(pending, response)
-
-    if (this.options.pluginOptions.sync?.pullAfterPush) {
-      for (const hint of response.pull) {
-        await this.pull(hint.collection, hint.ids)
+      let res: Response
+      try {
+        res = await this.fetchImpl(endpoint, {
+          body: JSON.stringify(body),
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          method: 'POST',
+        })
+        reportNetworkSuccess()
+      } catch {
+        reportNetworkFailure()
+        return undefined
       }
-    }
 
-    return response
+      if (!res.ok) {
+        return undefined
+      }
+
+      const response = (await res.json()) as SyncPushResponse
+      await this.applyResponse(pending, response)
+
+      if (this.options.pluginOptions.sync?.pullAfterPush) {
+        for (const hint of response.pull) {
+          await this.pull(hint.collection, hint.ids)
+        }
+      }
+
+      return response
+    } finally {
+      endSyncActivity()
+    }
   }
 }
 
