@@ -23,14 +23,15 @@ afterAll(async () => {
 })
 
 describe('Plugin integration tests', () => {
-  test('posts collection has sync metadata fields injected, synced defaults to false', async () => {
+  test('posts collection has sync metadata fields injected, synced defaults to true on the server', async () => {
     const post = await payload.create({
       collection: 'posts',
       data: {},
     })
     expect((post as unknown as { sync_version: number }).sync_version).toBe(1)
-    // A plain admin/API create never touches `synced` — it starts false until a push succeeds.
-    expect((post as unknown as { synced: boolean }).synced).toBe(false)
+    // The server document is always its own authoritative state — `synced: false` is
+    // only meaningful on an offline client's local copy, never on the server.
+    expect((post as unknown as { synced: boolean }).synced).toBe(true)
   })
 
   test('ids are cuid2-generated and long (collision-resistant for many uncoordinated generators)', async () => {
@@ -98,7 +99,7 @@ describe('Plugin integration tests', () => {
     expect(data.pull).toEqual([{ collection: 'posts', ids: [post.id] }])
   })
 
-  test('synced flips to false on an unresolved manual conflict, then back to true once a push succeeds', async () => {
+  test('an unresolved manual conflict reports "conflict" to the client but leaves the server doc synced: true', async () => {
     const pushHandler = createPushHandler({
       collections: { posts: { conflictResolution: 'manual' } },
     })
@@ -107,7 +108,7 @@ describe('Plugin integration tests', () => {
       collection: 'posts',
       data: { author: userId, title: 'original' },
     })
-    expect((post as unknown as { synced: boolean }).synced).toBe(false)
+    expect((post as unknown as { synced: boolean }).synced).toBe(true)
 
     // Someone else updates the doc server-side, bumping its sync_version to 2.
     await payload.update({ id: post.id, collection: 'posts', data: { title: 'changed elsewhere' } })
@@ -134,10 +135,11 @@ describe('Plugin integration tests', () => {
     const conflictData = await conflictResponse.json()
     expect(conflictData.results[0].status).toBe('conflict')
 
+    // The server document is untouched by the conflicting push, so it's still true.
     const afterConflict = await payload.findByID({ id: post.id, collection: 'posts' })
-    expect((afterConflict as unknown as { synced: boolean }).synced).toBe(false)
+    expect((afterConflict as unknown as { synced: boolean }).synced).toBe(true)
 
-    // The client resyncs against the now-current version — a successful push resets it.
+    // The client resyncs against the now-current version — a successful push stays synced.
     const retryRequest = new Request('http://localhost:3000/api/dexie-sync/push', {
       body: JSON.stringify({
         batchId: `test-batch-${Date.now()}`,

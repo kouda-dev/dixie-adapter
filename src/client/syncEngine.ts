@@ -3,7 +3,7 @@ import { createId } from '@paralleldrive/cuid2'
 import type { DexieAdapterConfig, SyncBatchItem, SyncPushRequest, SyncPushResponse } from '../types.js'
 import type { DexieDatabase, OutboxEntry, SyncedRecord } from './db.js'
 
-import { reportNetworkFailure, reportNetworkSuccess } from './connectionStatus.js'
+import { reportNetworkFailure, reportNetworkSuccess, subscribeConnectionStatus } from './connectionStatus.js'
 import { runGc } from './gc.js'
 import { cacheRecordMedia } from './media.js'
 import { getPullCursor, setPullCursor } from './meta.js'
@@ -21,16 +21,26 @@ const DEFAULT_PUSH_ENDPOINT = '/api/dexie-sync/push'
 const DEFAULT_PULL_ENDPOINT = '/api/dexie-sync/pull'
 
 export class SyncEngine {
-  private readonly coordinator = new TabCoordinator()
+  private coordinator: TabCoordinator
   private fetchImpl: typeof fetch
   private gcHandle?: ReturnType<typeof setInterval>
+  /** Bound so stop() can remove the exact listener reference added by attachReconnectListeners(). */
+  private readonly handleOnline = (): void => {
+    void this.syncTick()
+  }
   private options: SyncEngineOptions
   private pollHandle?: ReturnType<typeof setInterval>
+  /** True once stop() has torn the coordinator down; the next access recreates it. */
+  private stopped = false
+  private unsubscribeConnectionStatus?: () => void
+
   private unsubscribeWebsocket?: () => void
 
   constructor(options: SyncEngineOptions) {
     this.options = options
     this.fetchImpl = options.fetchImpl ?? fetch.bind(globalThis)
+    this.coordinator = new TabCoordinator()
+    this.attachReconnectListeners()
   }
 
   private async applyResponse(pending: OutboxEntry[], response: SyncPushResponse): Promise<void> {
@@ -82,9 +92,57 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Push-on-reconnect: without this, a pending outbox (e.g. an offline delete) only
+   * ever gets flushed on the next poll tick, which can be minutes away — or never, for
+   * the pull-only 'websocket'/'none' transports, since neither one pushes on its own.
+   * Two independent signals, since either can fire without the other: the browser's own
+   * online/offline events (e.g. DevTools' network-offline toggle), and our own
+   * fetch-outcome-based connection status (e.g. the server process being down while the
+   * network interface itself never actually goes offline). Called from the constructor
+   * and again from ensureCoordinator() after a restart, since stop() tears both down.
+   */
+  private attachReconnectListeners(): void {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleOnline)
+    }
+    this.unsubscribeConnectionStatus = subscribeConnectionStatus((online) => {
+      if (online) {
+        void this.syncTick()
+      }
+    })
+  }
+
+  /**
+   * Recreates the tab coordinator (and the reconnect listeners stop() tore down) if
+   * a previous stop() ran. Needed because React effects (Strict Mode, and some
+   * hot-reload setups) run mount -> cleanup -> mount; this engine instance persists
+   * across that cycle via a ref, but stop()'s side effects don't reverse themselves
+   * otherwise, and start*() methods get called again on the remount.
+   */
+  private ensureCoordinator(): TabCoordinator {
+    if (this.stopped) {
+      this.coordinator = new TabCoordinator()
+      this.attachReconnectListeners()
+      this.stopped = false
+    }
+    return this.coordinator
+  }
+
+  /** Pushes the outbox, then pulls every enabled collection. Skipped on non-leader tabs. */
+  private async syncTick(): Promise<void> {
+    if (!this.ensureCoordinator().isLeader()) {
+      return
+    }
+    await this.syncOnce()
+    for (const collection of Object.keys(this.options.pluginOptions.collections ?? {})) {
+      await this.pull(collection)
+    }
+  }
+
   /** True when this tab is the elected leader; non-leaders skip background sync ticks. */
   isLeader(): boolean {
-    return this.coordinator.isLeader()
+    return this.ensureCoordinator().isLeader()
   }
 
   async pull(collection: string, ids?: string[]): Promise<void> {
@@ -147,27 +205,23 @@ export class SyncEngine {
 
   /** Schedules runGcOnce() on an interval; only the leader tab actually runs it. */
   startGc(intervalMs = 10 * 60 * 1000): void {
+    const coordinator = this.ensureCoordinator()
     this.gcHandle = setInterval(() => {
-      if (this.coordinator.isLeader()) {
+      if (coordinator.isLeader()) {
         void this.runGcOnce()
       }
     }, intervalMs)
   }
 
+  /** Pushes the outbox and pulls every enabled collection on an interval — a tick is a full sync round-trip, not just a pull. */
   startPolling(): void {
     const transport = this.options.pluginOptions.sync?.pullTransport
     if (!transport || transport.type !== 'polling') {
       return
     }
+    this.ensureCoordinator()
     const intervalMs = transport.intervalMs ?? 30_000
-    this.pollHandle = setInterval(() => {
-      if (!this.coordinator.isLeader()) {
-        return
-      }
-      for (const collection of Object.keys(this.options.pluginOptions.collections ?? {})) {
-        void this.pull(collection)
-      }
-    }, intervalMs)
+    this.pollHandle = setInterval(() => void this.syncTick(), intervalMs)
   }
 
   startWebsocket(): void {
@@ -175,8 +229,9 @@ export class SyncEngine {
     if (!transport || transport.type !== 'websocket') {
       return
     }
+    const coordinator = this.ensureCoordinator()
     this.unsubscribeWebsocket = transport.connect(({ collection, ids }) => {
-      if (this.coordinator.isLeader()) {
+      if (coordinator.isLeader()) {
         void this.pull(collection, ids)
       }
     })
@@ -190,7 +245,12 @@ export class SyncEngine {
       clearInterval(this.gcHandle)
     }
     this.unsubscribeWebsocket?.()
+    this.unsubscribeConnectionStatus?.()
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleOnline)
+    }
     this.coordinator.destroy()
+    this.stopped = true
   }
 
   async syncOnce(): Promise<SyncPushResponse | undefined> {

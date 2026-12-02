@@ -19,12 +19,13 @@ export type SyncMetaFields = {
   sync_status?: SyncStatus
   sync_version?: number
   /**
-   * Visual-only indicator of whether this record's last offline sync round-trip
-   * succeeded: false by default and whenever a local change is pending or a push
-   * failed/conflicted; true only right after a push for this record succeeds cleanly.
-   * Written by the client on every local write and by the server's sync endpoint on
-   * every push outcome — never by a generic write hook, so plain admin/API edits leave
-   * it untouched. Distinct from `sync_status`, the client's richer local 4-state enum.
+   * Visual-only indicator of whether a record is in sync with the server. Defaults to
+   * (and always stays) true on the server — a server document is by definition its own
+   * authoritative state, regardless of how it got there. False is meaningful only on an
+   * offline client's local Dexie copy: set on every local write, and whenever a push for
+   * that record fails or hits an unresolved conflict; set back to true once a push for it
+   * succeeds. A failed/conflicting push never writes `false` back to the server document.
+   * Distinct from `sync_status`, the client's richer local 4-state enum.
    */
   synced?: boolean
 }

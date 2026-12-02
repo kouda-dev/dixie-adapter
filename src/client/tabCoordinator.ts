@@ -13,6 +13,7 @@ const PEER_TIMEOUT_MS = 5_000
  */
 export class TabCoordinator {
   private channel?: BroadcastChannel
+  private destroyed = false
   private heartbeatHandle?: ReturnType<typeof setInterval>
   private readonly id = createId()
   private leader = true
@@ -42,6 +43,9 @@ export class TabCoordinator {
   }
 
   private broadcast(leaving = false): void {
+    if (this.destroyed) {
+      return
+    }
     this.channel?.postMessage({ id: this.id, leaving } satisfies HeartbeatMessage)
   }
 
@@ -57,10 +61,15 @@ export class TabCoordinator {
   }
 
   destroy(): void {
+    if (this.destroyed) {
+      return
+    }
     if (this.heartbeatHandle) {
       clearInterval(this.heartbeatHandle)
     }
-    this.broadcast(true)
+    // Announce departure before flipping the flag — broadcast() itself checks it.
+    this.channel?.postMessage({ id: this.id, leaving: true } satisfies HeartbeatMessage)
+    this.destroyed = true
     this.channel?.close()
   }
 

@@ -16,29 +16,6 @@ import { resolveConflict } from './conflictResolution.js'
 /** Local API return types are narrowed per-collection; sync metadata is dynamic across all of them. */
 type SyncableDoc = { sync_version?: number } & Record<string, unknown>
 
-/**
- * Marks a document's `synced` indicator false after a conflict or failure that didn't
- * otherwise touch it. Best-effort: the response already sent to the client doesn't
- * depend on this succeeding, so a failure here is swallowed rather than surfaced.
- */
-const markUnsynced = async (
-  req: Parameters<PayloadHandler>[0],
-  collection: CollectionSlug,
-  id: string,
-): Promise<void> => {
-  await req.payload
-    .update({
-      id,
-      collection,
-      data: { synced: false } as Record<string, unknown>,
-      overrideAccess: false,
-      req,
-      trash: true,
-      user: req.user,
-    })
-    .catch(() => undefined)
-}
-
 const processItem = async (
   req: Parameters<PayloadHandler>[0],
   pluginOptions: DexieAdapterConfig,
@@ -50,9 +27,6 @@ const processItem = async (
 
   try {
     if (item.op === 'create') {
-      // `synced: true` is set explicitly here (and on every other success path below) —
-      // `synced` is only ever written by this endpoint, never by a generic hook, so a
-      // plain admin/API create stays at its default `false` until an offline push touches it.
       const created = (await payload.create({
         collection,
         data: { ...item.data, id: item.id, synced: true },
@@ -79,7 +53,8 @@ const processItem = async (
     if (item.op === 'delete') {
       const hasVersionConflict = (current.sync_version ?? 0) !== item.base_sync_version
       if (hasVersionConflict) {
-        await markUnsynced(req, collection, item.id)
+        // The server document is untouched and stays `synced: true` — it's the
+        // authoritative state. Only the pushing client's local copy is out of sync.
         return {
           pull: { collection, ids: [item.id] },
           result: {
@@ -135,7 +110,8 @@ const processItem = async (
     )
 
     if (!resolvedData) {
-      await markUnsynced(req, collection, item.id)
+      // The server document is untouched and stays `synced: true` — only the pushing
+      // client's local copy is out of sync.
       return {
         pull: { collection, ids: [item.id] },
         result: {
@@ -151,7 +127,7 @@ const processItem = async (
     const updated = (await payload.update({
       id: item.id,
       collection,
-      data: { ...resolvedData, synced: conflictFields.length === 0 },
+      data: { ...resolvedData, synced: true },
       overrideAccess: false,
       req,
       trash: true,
@@ -168,10 +144,8 @@ const processItem = async (
       },
     }
   } catch (err) {
-    // Best-effort: an update/delete that threw may still have a server-side doc to flag.
-    if (item.op !== 'create') {
-      await markUnsynced(req, collection, item.id)
-    }
+    // The server document (if the write didn't go through) is untouched and stays
+    // `synced: true` — only the pushing client's local copy is out of sync.
     return {
       result: {
         id: item.id,

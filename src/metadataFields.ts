@@ -53,22 +53,23 @@ export const syncVersionField: NumberField = {
 }
 
 /**
- * Visual-only indicator of whether this record's last offline sync round-trip actually
- * succeeded. Starts `false` (nothing has round-tripped yet) and is only ever written by
- * the sync endpoint itself (see server/syncEndpoints.ts) — never by a generic hook — so
- * plain admin-panel/API edits don't accidentally flip it:
- *   - true  — the push that last touched this record succeeded cleanly.
- *   - false — a local client change is pending push, the push failed, or it hit an
- *             unresolved conflict.
+ * Visual-only indicator of whether a record is in sync with the server. A document
+ * that exists in the server database is, by definition, the authoritative version of
+ * itself — so it defaults to (and always stays) `true` there, whether created via a
+ * sync push, the admin panel, or any other API call. `false` is a meaningful state only
+ * on an offline client's *local* copy (see client/api.ts, client/syncEngine.ts), where
+ * it marks a record that has local changes not yet confirmed by the server, or a push
+ * that failed or hit an unresolved conflict. It never gets written back to the server
+ * as `false` — a failed/conflicting push leaves the server document untouched instead.
  */
 export const syncedField: CheckboxField = {
   name: 'synced',
   type: 'checkbox',
   admin: {
-    description: "True only while this record's last offline push round-trip succeeded cleanly.",
+    description: 'Always true on the server; a local offline client may show this false until its pending changes are confirmed.',
     readOnly: true,
   },
-  defaultValue: false,
+  defaultValue: true,
 }
 
 /** Visually groups the sync fields that *can* live inside a structural field (see note above). */
