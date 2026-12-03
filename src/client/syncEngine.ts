@@ -13,6 +13,7 @@ import { TabCoordinator } from './tabCoordinator.js'
 export type SyncEngineOptions = {
   db: DexieDatabase
   fetchImpl?: typeof fetch
+  globalPullEndpoint?: string
   pluginOptions: DexieAdapterConfig
   pullEndpoint?: string
   pushEndpoint?: string
@@ -20,6 +21,7 @@ export type SyncEngineOptions = {
 
 const DEFAULT_PUSH_ENDPOINT = '/api/dexie-sync/push'
 const DEFAULT_PULL_ENDPOINT = '/api/dexie-sync/pull'
+const DEFAULT_GLOBAL_PULL_ENDPOINT = '/api/dexie-sync/pull-global'
 
 export class SyncEngine {
   private coordinator: TabCoordinator
@@ -139,6 +141,9 @@ export class SyncEngine {
     for (const collection of Object.keys(this.options.pluginOptions.collections ?? {})) {
       await this.pull(collection)
     }
+    for (const global of Object.keys(this.options.pluginOptions.globals ?? {})) {
+      await this.pullGlobal(global)
+    }
   }
 
   /** True when this tab is the elected leader; non-leaders skip background sync ticks. */
@@ -199,6 +204,51 @@ export class SyncEngine {
       await Promise.all(
         docs.map((doc) => cacheRecordMedia(this.options.db, this.options.pluginOptions, collection, doc, this.fetchImpl)),
       )
+    } finally {
+      endSyncActivity()
+    }
+  }
+
+  /**
+   * Pulls a global's current server value into its `global_<slug>` Dexie table, keyed
+   * by the slug itself (globals have no `id`). Read-only — there's no offline-push
+   * endpoint for globals yet, so an edit made while online just reaches the server
+   * directly over the network as normal; this exists so a document view can show the
+   * cached value immediately (see `LocalFirstDocumentSync`) without waiting on it.
+   */
+  async pullGlobal(slug: string): Promise<void> {
+    const endpoint = this.options.globalPullEndpoint ?? DEFAULT_GLOBAL_PULL_ENDPOINT
+    const table = this.options.db[`global_${slug}`]
+    if (!table) {
+      return
+    }
+
+    beginSyncActivity()
+    try {
+      const url = new URL(
+        endpoint,
+        typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
+      )
+      url.searchParams.set('global', slug)
+
+      let res: Response
+      try {
+        res = await this.fetchImpl(url.toString(), { credentials: 'include' })
+        reportNetworkSuccess()
+      } catch {
+        reportNetworkFailure()
+        return
+      }
+      if (!res.ok) {
+        return
+      }
+
+      const { doc } = (await res.json()) as { doc: null | Record<string, unknown> }
+      if (!doc) {
+        return
+      }
+
+      await table.put({ ...doc, id: slug, last_synced_at: new Date().toISOString(), sync_status: 'synced' })
     } finally {
       endSyncActivity()
     }

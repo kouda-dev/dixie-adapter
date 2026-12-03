@@ -1,16 +1,9 @@
-import type { ServerComponentProps } from 'payload'
-
 import { AdminOfflineSyncClient } from './AdminOfflineSyncClient.js'
-import { DexieProvider } from './DexieProvider.js'
 
 /**
  * Registered into `config.admin.components.header` only when `adminOffline: true`.
- * Payload passes server components registered this way a `payload` instance directly
- * (no `@payload-config` import needed, unlike a consumer's own app), so this just
- * adapts that into our usual `<DexieProvider config={...}>` + client installer.
+ * Relies on the admin-wide `<DexieProvider>` plugin.ts registers via
+ * `admin.components.providers` (not its own nested one — one Dexie DB/sync-engine
+ * instance per admin page, shared with LocalFirstDocumentSync and LocalCacheListView).
  */
-export const AdminOfflineSync = (props: ServerComponentProps) => (
-  <DexieProvider config={props.payload.config}>
-    <AdminOfflineSyncClient />
-  </DexieProvider>
-)
+export const AdminOfflineSync = () => <AdminOfflineSyncClient />

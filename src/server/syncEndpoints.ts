@@ -1,4 +1,4 @@
-import type { CollectionSlug, PayloadHandler } from 'payload'
+import type { CollectionSlug, GlobalSlug, PayloadHandler } from 'payload'
 
 import type {
   DexieAdapterConfig,
@@ -208,5 +208,32 @@ export const createPullHandler = (): PayloadHandler => {
     })
 
     return Response.json({ docs })
+  }
+}
+
+/**
+ * Globals are single-document and read-only from the sync engine's perspective (no
+ * create/delete, and no offline-push endpoint for them yet — a plain admin/API edit
+ * already reaches the server directly over the network). This just lets a client pull
+ * the current value into its local Dexie cache, so a document view can show it (and
+ * `LocalFirstDocumentSync` can prefill from it) without waiting on an RSC round-trip.
+ */
+export const createGlobalPullHandler = (): PayloadHandler => {
+  return async (req) => {
+    const url = new URL(req.url ?? '', 'http://localhost')
+    const slug = url.searchParams.get('global')
+
+    if (!slug) {
+      return Response.json({ error: 'Missing global query param' }, { status: 400 })
+    }
+
+    const doc = await req.payload.findGlobal({
+      slug: slug as unknown as GlobalSlug,
+      overrideAccess: false,
+      req,
+      user: req.user,
+    })
+
+    return Response.json({ doc })
   }
 }

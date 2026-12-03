@@ -6,7 +6,7 @@ import { getOwnershipFilter, withOwnershipFilter } from './accessControl.js'
 import { getEntityConfig } from './config.js'
 import { customIdField, syncedField, syncMetaFields, syncVersionField } from './metadataFields.js'
 import { dexieBatchCollection } from './server/batchCollection.js'
-import { createPullHandler, createPushHandler } from './server/syncEndpoints.js'
+import { createGlobalPullHandler, createPullHandler, createPushHandler } from './server/syncEndpoints.js'
 
 // `synced` is deliberately NOT touched here — only the sync endpoint writes it (see
 // server/syncEndpoints.ts), so a plain admin-panel/API edit neither sets nor clears it.
@@ -82,6 +82,29 @@ export const dexieAdapter =
             collection.admin.defaultColumns.push(syncVersionField.name)
           }
         }
+
+        // Opt-in alongside `adminOffline`: overlays the local Dexie copy onto the
+        // native Edit view's data (see LocalFirstDocumentSync), and adds a "Show local
+        // cache" toggle to the List view's filter-bar "..." menu (LocalViewToggleButton
+        // — there's no supported slot inside the title's own button row) that swaps
+        // the real table for a collapsible one sourced from the local Dexie cache
+        // (LocalCacheListView, registered right above the table).
+        if (pluginOptions.adminOffline && !pluginOptions.disabled) {
+          collection.admin.components ??= {}
+          collection.admin.components.edit ??= {}
+          collection.admin.components.edit.beforeDocumentControls = [
+            ...(collection.admin.components.edit.beforeDocumentControls ?? []),
+            'dexie-adapter/client#LocalFirstDocumentSync',
+          ]
+          collection.admin.components.listMenuItems = [
+            ...(collection.admin.components.listMenuItems ?? []),
+            'dexie-adapter/client#LocalViewToggleButton',
+          ]
+          collection.admin.components.beforeListTable = [
+            ...(collection.admin.components.beforeListTable ?? []),
+            'dexie-adapter/client#LocalCacheListView',
+          ]
+        }
       }
 
       for (const slug of Object.keys(pluginOptions.globals ?? {})) {
@@ -99,6 +122,16 @@ export const dexieAdapter =
         global.fields.push(syncVersionField)
         global.hooks ??= {}
         global.hooks.beforeChange = [bumpGlobalSyncVersion, ...(global.hooks.beforeChange ?? [])]
+
+        if (pluginOptions.adminOffline && !pluginOptions.disabled) {
+          global.admin ??= {}
+          global.admin.components ??= {}
+          global.admin.components.elements ??= {}
+          global.admin.components.elements.beforeDocumentControls = [
+            ...(global.admin.components.elements.beforeDocumentControls ?? []),
+            'dexie-adapter/client#LocalFirstDocumentSync',
+          ]
+        }
       }
 
       // Stashed so the server-side <DexieProvider> (dexie-adapter/rsc) can read these
@@ -112,6 +145,7 @@ export const dexieAdapter =
       config.endpoints.push(
         { handler: createPushHandler(pluginOptions), method: 'post', path: '/dexie-sync/push' },
         { handler: createPullHandler(), method: 'get', path: '/dexie-sync/pull' },
+        { handler: createGlobalPullHandler(), method: 'get', path: '/dexie-sync/pull-global' },
       )
 
       // Floating connection-status widget, rendered globally across every admin page
@@ -125,8 +159,18 @@ export const dexieAdapter =
 
       // Opt-in: makes the admin panel's own create/update/delete/find requests for
       // synced collections fall back to the local Dexie cache on a network failure,
-      // instead of erroring and stalling the UI. See client/adminOfflineSync.ts.
+      // instead of erroring and stalling the UI (see client/adminOfflineSync.ts), and
+      // powers LocalFirstDocumentSync/LocalCacheListView above. All of these read the
+      // Dexie context via useDexie(), so the admin tree needs its own <DexieProvider> —
+      // Payload's own generated admin layout can't be edited to add one by hand, but
+      // `admin.components.providers` is exactly Payload's supported hook for this: it
+      // wraps the whole admin tree, the same way the app's own frontend layout wraps
+      // itself with <DexieProvider> manually (see dev/app/(frontend)/layout.tsx).
       if (pluginOptions.adminOffline) {
+        config.admin.components.providers = [
+          ...(config.admin.components.providers ?? []),
+          'dexie-adapter/rsc#DexieProvider',
+        ]
         config.admin.components.header.push('dexie-adapter/rsc#AdminOfflineSync')
       }
 

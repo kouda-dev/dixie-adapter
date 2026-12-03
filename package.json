@@ -80,6 +80,7 @@
     "vitest": "4.0.18"
   },
   "peerDependencies": {
+    "@payloadcms/ui": "^3.94.2",
     "payload": "^3.94.2"
   },
   "engines": {
