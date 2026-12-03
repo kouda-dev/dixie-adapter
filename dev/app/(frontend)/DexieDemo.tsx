@@ -1,6 +1,6 @@
 'use client'
 
-import { useDexie, useDexieLiveQuery } from 'dexie-adapter/client'
+import { useDexie, useDexieLiveQuery } from 'payload-plugin-dexie-adapter/client'
 import { useState } from 'react'
 
 import { devUser } from '../../helpers/credentials.js'

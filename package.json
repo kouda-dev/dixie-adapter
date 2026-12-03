@@ -1,7 +1,16 @@
 {
-  "name": "dexie-adapter",
+  "name": "payload-plugin-dexie-adapter",
   "version": "1.0.0",
-  "description": "A blank template to get started with Payload 3.0",
+  "description": "Offline-first sync for Payload CMS collections and globals, backed by Dexie.js (IndexedDB)",
+  "keywords": [
+    "payload",
+    "payloadcms",
+    "payload-plugin",
+    "offline-first",
+    "dexie",
+    "indexeddb",
+    "sync"
+  ],
   "license": "MIT",
   "type": "module",
   "exports": {

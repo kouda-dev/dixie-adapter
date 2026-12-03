@@ -94,15 +94,15 @@ export const dexieAdapter =
           collection.admin.components.edit ??= {}
           collection.admin.components.edit.beforeDocumentControls = [
             ...(collection.admin.components.edit.beforeDocumentControls ?? []),
-            'dexie-adapter/client#LocalFirstDocumentSync',
+            'payload-plugin-dexie-adapter/client#LocalFirstDocumentSync',
           ]
           collection.admin.components.listMenuItems = [
             ...(collection.admin.components.listMenuItems ?? []),
-            'dexie-adapter/client#LocalViewToggleButton',
+            'payload-plugin-dexie-adapter/client#LocalViewToggleButton',
           ]
           collection.admin.components.beforeListTable = [
             ...(collection.admin.components.beforeListTable ?? []),
-            'dexie-adapter/client#LocalCacheListView',
+            'payload-plugin-dexie-adapter/client#LocalCacheListView',
           ]
         }
       }
@@ -129,12 +129,12 @@ export const dexieAdapter =
           global.admin.components.elements ??= {}
           global.admin.components.elements.beforeDocumentControls = [
             ...(global.admin.components.elements.beforeDocumentControls ?? []),
-            'dexie-adapter/client#LocalFirstDocumentSync',
+            'payload-plugin-dexie-adapter/client#LocalFirstDocumentSync',
           ]
         }
       }
 
-      // Stashed so the server-side <DexieProvider> (dexie-adapter/rsc) can read these
+      // Stashed so the server-side <DexieProvider> (payload-plugin-dexie-adapter/rsc) can read these
       // options back off the resolved config, without the app needing to redeclare them.
       config.custom = { ...config.custom, dexieAdapter: pluginOptions }
 
@@ -154,7 +154,7 @@ export const dexieAdapter =
       config.admin.components ??= {}
       config.admin.components.header = [
         ...(config.admin.components.header ?? []),
-        'dexie-adapter/client#ConnectionStatusWidget',
+        'payload-plugin-dexie-adapter/client#ConnectionStatusWidget',
       ]
 
       // Opt-in: makes the admin panel's own create/update/delete/find requests for
@@ -169,9 +169,9 @@ export const dexieAdapter =
       if (pluginOptions.adminOffline) {
         config.admin.components.providers = [
           ...(config.admin.components.providers ?? []),
-          'dexie-adapter/rsc#DexieProvider',
+          'payload-plugin-dexie-adapter/rsc#DexieProvider',
         ]
-        config.admin.components.header.push('dexie-adapter/rsc#AdminOfflineSync')
+        config.admin.components.header.push('payload-plugin-dexie-adapter/rsc#AdminOfflineSync')
       }
 
       return config

@@ -1,6 +1,6 @@
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
-import { dexieAdapter } from 'dexie-adapter'
+import { dexieAdapter } from 'payload-plugin-dexie-adapter'
 import path from 'path'
 import { buildConfig } from 'payload'
 import sharp from 'sharp'

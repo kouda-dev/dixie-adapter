@@ -1,218 +1,164 @@
-# Payload Plugin Template
+# payload-plugin-dexie-adapter
 
-A template repo to create a [Payload CMS](https://payloadcms.com) plugin.
+Offline-first sync for [Payload CMS](https://payloadcms.com) collections and globals, backed by [Dexie.js](https://dexie.org) (IndexedDB). Enable a collection in the plugin config and it gets a local cache, an outbox-based push/pull sync engine, conflict resolution, and (optionally) an admin panel that keeps working when the network doesn't.
 
-Payload is built with a robust infrastructure intended to support Plugins with ease. This provides a simple, modular, and reusable way for developers to extend the core capabilities of Payload.
+## What it does
 
-To build your own Payload plugin, all you need is:
+- **Local-first reads/writes.** Enabled collections/globals get mirrored into IndexedDB. Reads and writes go through the local cache first; a background sync engine pushes pending changes and pulls remote ones.
+- **Conflict resolution.** Per-collection, per-field strategies (`client-wins`, `server-wins`, `last-write-wins`, `manual`) resolve concurrent edits when a client's `base_sync_version` is stale.
+- **Soft-delete via Payload's native trash.** Deletes (online or offline) move documents to trash instead of removing them, using the same mechanism as the admin panel's own Delete action.
+- **Ownership scoping.** Mark a collection as user-owned so only the current user's records are cached and synced locally.
+- **Media caching.** Optionally cache a document's own binary (for upload-enabled collections) for offline access.
+- **Garbage collection.** Evict synced+deleted tombstones past a retention window, or cap a table's size/entry count.
+- **Admin panel offline support** *(opt-in via `adminOffline`)*:
+  - The admin panel's own create/update/delete/find requests fall back to the local cache when the network fails, instead of erroring and stalling the UI.
+  - The Edit view's data is backfilled from the local cache on a genuine cache miss (e.g. a navigation that happened offline), without disturbing an already-successful load.
+  - A "Show local cache" toggle in the List view's filter-bar menu swaps the real table for one sourced entirely from the local Dexie cache — useful for inspecting what's actually cached, or browsing fully offline.
+  - A floating connection-status widget shows online/offline/syncing state.
 
-- An understanding of the basic Payload concepts
-- And some JavaScript/Typescript experience
+## Installation
 
-## Background
+```sh
+npm install payload-plugin-dexie-adapter
+# or
+pnpm add payload-plugin-dexie-adapter
+```
 
-Here is a short recap on how to integrate plugins with Payload, to learn more visit the [plugin overview page](https://payloadcms.com/docs/plugins/overview).
+Peer dependencies: `payload` and `@payloadcms/ui` (both `^3.94.2`).
 
-### How to install a plugin
+## Usage
 
-To install any plugin, simply add it to your payload.config() in the Plugin array.
+### 1. Register the plugin
 
 ```ts
-import myPlugin from 'my-plugin'
+// payload.config.ts
+import { dexieAdapter } from 'payload-plugin-dexie-adapter'
+import { buildConfig } from 'payload'
 
-export const config = buildConfig({
+export default buildConfig({
+  // ...
   plugins: [
-    // You can pass options to the plugin
-    myPlugin({
-      enabled: true,
+    dexieAdapter({
+      collections: {
+        posts: true,
+        // or with per-collection overrides:
+        notes: {
+          ownership: true,
+          conflictResolution: 'last-write-wins',
+        },
+      },
+      globals: {
+        siteSettings: true,
+      },
+      adminOffline: true, // opt-in: see "Admin panel offline support" above
     }),
   ],
 })
 ```
 
-### Initialization
+### 2. Wrap your frontend with the client provider
 
-The initialization process goes in the following order:
+The plugin can't import your app's `@payload-config` alias itself, so wrap whatever layout renders your app with `<DexieProvider>`, passing it your already-resolved config:
 
-1. Incoming config is validated
-2. **Plugins execute**
-3. Default options are integrated
-4. Sanitization cleans and validates data
-5. Final config gets initialized
+```tsx
+// app/layout.tsx
+import config from '@payload-config'
+import { DexieProvider } from 'payload-plugin-dexie-adapter/rsc'
 
-## Building the Plugin
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html>
+      <body>
+        <DexieProvider config={config}>{children}</DexieProvider>
+      </body>
+    </html>
+  )
+}
+```
 
-When you build a plugin, you are purely building a feature for your project and then abstracting it outside of the project.
+(The admin panel wires up its own provider automatically when `adminOffline: true`.)
 
-### Template Files
+### 3. Use the local-first API from client components
 
-In the Payload [plugin template](https://github.com/payloadcms/payload/tree/3.x/templates/plugin), you will see a common file structure that is used across all plugins:
+```tsx
+'use client'
+import { useDexie, useDexieLiveQuery } from 'payload-plugin-dexie-adapter/client'
 
-1. root folder
-2. /src folder
-3. /dev folder
+function PostList() {
+  const { localCreate, localFind } = useDexie()
 
-#### Root
+  const posts = useDexieLiveQuery((db) => db.posts.toCollection().toArray())
 
-In the root folder, you will see various files that relate to the configuration of the plugin. We set up our environment in a similar manner in Payload core and across other projects, so hopefully these will look familiar:
+  return (
+    <ul>
+      {posts?.map((post) => (
+        <li key={post.id}>{post.title}</li>
+      ))}
+    </ul>
+  )
+}
+```
 
-- **README**.md\* - This contains instructions on how to use the template. When you are ready, update this to contain instructions on how to use your Plugin.
-- **package**.json\* - Contains necessary scripts and dependencies. Overwrite the metadata in this file to describe your Plugin.
-- .**eslint**.config.js - Eslint configuration for reporting on problematic patterns.
-- .**gitignore** - List specific untracked files to omit from Git.
-- .**prettierrc**.json - Configuration for Prettier code formatting.
-- **tsconfig**.json - Configures the compiler options for TypeScript
-- .**swcrc** - Configuration for SWC, a fast compiler that transpiles and bundles TypeScript.
-- **vitest**.config.js - Config file for Vitest, defining how tests are run and how modules are resolved
+`useDexie()` also exposes `localFindByID`, `localUpdate`, `localDelete`, the raw Dexie `db` instance (for `useDexieLiveQuery`/Dexie's own `liveQuery`), and the `SyncEngine` (`engine.pull()`, `engine.syncOnce()`, `engine.startPolling()`, ...).
 
-**IMPORTANT\***: You will need to modify these files.
+## Configuration reference
 
-#### Dev
-
-In the dev folder, you’ll find a basic payload project, created with `npx create-payload-app` and the blank template.
-
-**IMPORTANT**: Make a copy of the `.env.example` file and rename it to `.env`. Update the `DATABASE_URL` to match the database you are using and your plugin name. Update `PAYLOAD_SECRET` to a unique string.
-**You will not be able to run `pnpm/yarn dev` until you have created this `.env` file.**
-
-`myPlugin` has already been added to the `payload.config()` file in this project.
+All of `conflictResolution`, `gc`, and `media` can be set at three layers — plugin-wide `defaults`, a specific collection/global, or one field on it — each overriding the one above.
 
 ```ts
-plugins: [
-  myPlugin({
-    collections: {
-      posts: true,
+dexieAdapter({
+  collections: {
+    posts: {
+      ownership: true, // or a full OwnershipConfig
+      conflictResolution: 'manual',
+      fields: {
+        title: { conflictResolution: 'server-wins' },
+      },
+      gc: { maxEntries: 500, tombstoneRetentionMs: 7 * 24 * 60 * 60 * 1000 },
+      media: { enabled: true, maxBytes: 5_000_000 },
     },
-  }),
-]
-```
-
-Later when you rename the plugin or add additional options, **make sure to update it here**.
-
-You may wish to add collections or expand the test project depending on the purpose of your plugin. Just make sure to keep this dev environment as simplified as possible - users should be able to install your plugin without additional configuration required.
-
-When you’re ready to start development, initiate the project with `pnpm/npm/yarn dev` and pull up [http://localhost:3000](http://localhost:3000) in your browser.
-
-#### Src
-
-Now that we have our environment setup and we have a dev project ready to - it’s time to build the plugin!
-
-**index.ts**
-
-The essence of a Payload plugin is simply to extend the payload config - and that is exactly what we are doing in this file.
-
-```ts
-export const myPlugin =
-  (pluginOptions: MyPluginConfig) =>
-  (config: Config): Config => {
-    // do cool stuff with the config here
-
-    return config
-  }
-```
-
-First, we receive the existing payload config along with any plugin options.
-
-From here, you can extend the config as you wish.
-
-Finally, you return the config and that is it!
-
-##### Spread Syntax
-
-Spread syntax (or the spread operator) is a feature in JavaScript that uses the dot notation **(...)** to spread elements from arrays, strings, or objects into various contexts.
-
-We are going to use spread syntax to allow us to add data to existing arrays without losing the existing data. It is crucial to spread the existing data correctly – else this can cause adverse behavior and conflicts with Payload config and other plugins.
-
-Let’s say you want to build a plugin that adds a new collection:
-
-```ts
-config.collections = [
-  ...(config.collections || []),
-  // Add additional collections here
-]
-```
-
-First we spread the `config.collections` to ensure that we don’t lose the existing collections, then you can add any additional collections just as you would in a regular payload config.
-
-This same logic is applied to other properties like admin, hooks, globals:
-
-```ts
-config.globals = [
-  ...(config.globals || []),
-  // Add additional globals here
-]
-
-config.hooks = {
-  ...(incomingConfig.hooks || {}),
-  // Add additional hooks here
-}
-```
-
-Some properties will be slightly different to extend, for instance the onInit property:
-
-```ts
-import { onInitExtension } from './onInitExtension' // example file
-
-config.onInit = async (payload) => {
-  if (incomingConfig.onInit) await incomingConfig.onInit(payload)
-  // Add additional onInit code by defining an onInitExtension function
-  onInitExtension(pluginOptions, payload)
-}
-```
-
-If you wish to add to the onInit, you must include the **async/await**. We don’t use spread syntax in this case, instead you must await the existing `onInit` before running additional functionality.
-
-In the template, we have stubbed out some addition `onInit` actions that seeds in a document to the `plugin-collection`, you can use this as a base point to add more actions - and if not needed, feel free to delete it.
-
-##### Types.ts
-
-If your plugin has options, you should define and provide types for these options.
-
-```ts
-export type MyPluginConfig = {
-  /**
-   * List of collections to add a custom field
-   */
-  collections?: Partial<Record<CollectionSlug, true>>
-  /**
-   * Disable the plugin
-   */
-  disabled?: boolean
-}
-```
-
-If possible, include JSDoc comments to describe the options and their types. This allows a developer to see details about the options in their editor.
-
-##### Testing
-
-Having a test suite for your plugin is essential to ensure quality and stability. **Vitest** is a fast, modern testing framework that works seamlessly with Vite and supports TypeScript out of the box.
-
-Vitest organizes tests into test suites and cases, similar to other testing frameworks. We recommend creating individual tests based on the expected behavior of your plugin from start to finish.
-
-Writing tests with Vitest is very straightforward, and you can learn more about how it works in the [Vitest documentation.](https://vitest.dev/)
-
-For this template, we stubbed out `int.spec.ts` in the `dev` folder where you can write your tests.
-
-```ts
-describe('Plugin tests', () => {
-  // Create tests to ensure expected behavior from the plugin
-  it('some condition that must be met', () => {
-   // Write your test logic here
-   expect(...)
-  })
+  },
+  globals: { siteSettings: true },
+  defaults: { conflictResolution: 'last-write-wins' },
+  adminOffline: true,
+  dbName: 'my-app',
+  version: 1, // bump when your synced collections/fields/indexes change shape
+  maxBatchSize: 50,
+  sync: {
+    pullAfterPush: true,
+    pullTransport: { type: 'polling', intervalMs: 30_000 },
+    // or: { type: 'websocket', connect: (onMessage) => () => void }
+    // or: { type: 'none' }
+  },
+  disabled: false,
 })
 ```
 
-## Best practices
+See `src/types.ts` for the full `DexieAdapterConfig` type and doc comments on every option.
 
-With this tutorial and the plugin template, you should have everything you need to start building your own plugin.
-In addition to the setup, here are other best practices aim we follow:
+## How sync works
 
-- **Providing an enable / disable option:** For a better user experience, provide a way to disable the plugin without uninstalling it. This is especially important if your plugin adds additional webpack aliases, this will allow you to still let the webpack run to prevent errors.
-- **Include tests in your GitHub CI workflow**: If you’ve configured tests for your package, integrate them into your workflow to run the tests each time you commit to the plugin repository. Learn more about [how to configure tests into your GitHub CI workflow.](https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-nodejs)
-- **Publish your finished plugin to NPM**: The best way to share and allow others to use your plugin once it is complete is to publish an NPM package. This process is straightforward and well documented, find out more [creating and publishing a NPM package here.](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/).
-- **Add payload-plugin topic tag**: Apply the tag **payload-plugin **to your GitHub repository. This will boost the visibility of your plugin and ensure it gets listed with [existing payload plugins](https://github.com/topics/payload-plugin).
-- **Use [Semantic Versioning](https://semver.org/) (SemVar)** - With the SemVar system you release version numbers that reflect the nature of changes (major, minor, patch). Ensure all major versions reference their Payload compatibility.
+- Local writes go into an `outbox` table and apply optimistically to the local cache (`synced: false` until confirmed).
+- The sync engine periodically (or on reconnect) pushes the outbox to `/api/dexie-sync/push` and pulls changes from `/api/dexie-sync/pull` (collections) / `/api/dexie-sync/pull-global` (globals, read-only — there's no offline-push path for globals yet).
+- `synced` is only ever `true` on the server if the document is simply what it is — the server's own copy of a record is always authoritative. `false` is meaningful only on a client's local copy: pending, failed, or in conflict.
+- A `TabCoordinator` elects one browser tab as the sync "leader" across tabs sharing a database, so only one tab runs the polling/websocket loop.
 
-# Questions
+## Known limitations
 
-Please contact [Payload](mailto:dev@payloadcms.com) with any questions about using this plugin template.
+- `adminOffline`'s fetch interception is best-effort: it depends on matching Payload's current REST contract and the request patterns the admin SPA is observed to make, not a guaranteed-stable integration surface.
+- The local-cache list view in the admin panel doesn't reproduce column selection — its expanded row detail always shows every cached field, not just the selected columns.
+- Globals support pull (read) but not an offline push path yet; a global edit made while offline reaches the server directly over the network like normal, once reconnected.
+- Hiding the real table when the local-cache view is toggled on relies on a scoped CSS rule targeting Payload's internal `.collection-list__tables` class — it could need adjusting on a future `@payloadcms/ui` version.
+
+## Development
+
+```sh
+pnpm install
+pnpm dev          # runs the dev app (Payload admin + a minimal frontend) at localhost:3000
+pnpm test:int     # integration tests (dev/int.spec.ts), against a real Mongo instance
+pnpm build        # compiles src/ to dist/
+```
+
+## License
+
+MIT

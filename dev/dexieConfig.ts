@@ -1,4 +1,4 @@
-import type { DexieAdapterConfig } from 'dexie-adapter'
+import type { DexieAdapterConfig } from 'payload-plugin-dexie-adapter'
 
 /**
  * Passed to both the `dexieAdapter` plugin (server) and read back automatically by

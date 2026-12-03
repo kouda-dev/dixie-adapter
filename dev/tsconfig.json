@@ -19,13 +19,13 @@
       "@payload-config": [
         "./payload.config.ts"
       ],
-      "dexie-adapter": [
+      "payload-plugin-dexie-adapter": [
         "../src/index.ts"
       ],
-      "dexie-adapter/client": [
+      "payload-plugin-dexie-adapter/client": [
         "../src/exports/client.ts"
       ],
-      "dexie-adapter/rsc": [
+      "payload-plugin-dexie-adapter/rsc": [
         "../src/exports/rsc.ts"
       ]
     },
